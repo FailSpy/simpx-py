@@ -4,6 +4,9 @@ import os
 import re
 import shutil
 import subprocess
+import stat
+import socket
+import time
 
 
 from enum import Enum
@@ -36,7 +39,7 @@ except FileExistsError:
 
 
 class OS(Enum):
-    LINUX = "ubuntu-22_04-x86-64"
+    LINUX = "ubuntu-22_04-x86_64"
     MACOS = "macos-x86-64"
     WINDOWS = "windows-x86-64"
 
@@ -131,14 +134,46 @@ class SimpleXDaemon:
             
 
 
-    def run(self, port_number=5225):
+    def run(self, port_number=5225, timeout=15):
         try:
-            if APP_NAME in os.listdir(download_dir):
-                logging.info("Already downloaded.")
-                bg_task = subprocess.Popen([f"{abs_file_path}","--chat-server-port",f"{port_number}", "--mute"])
-            else:
+            if APP_NAME not in os.listdir(download_dir):
                 self.download()
-                self.run()
+
+            exe_path = Path(abs_file_path)
+            mode = exe_path.stat().st_mode
+            if not (mode & stat.S_IXUSR):
+                exe_path.chmod(mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+            bg_task = subprocess.Popen(
+                [
+                    str(exe_path),
+                    "--chat-server-port", str(port_number),
+                    "--mute",
+                    "--create-bot-display-name", "initial_name",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+
+            # Wait until the port is actually open or timeout
+            start = time.time()
+            while True:
+                if bg_task.poll() is not None:
+                    raise RuntimeError("SimpleX daemon exited prematurely")
+
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                    s.settimeout(0.1)
+                    if s.connect_ex(("127.0.0.1", port_number)) == 0:
+                        logging.info(f"SimpleX daemon listening on port {port_number}")
+                        return  # success
+
+                if time.time() - start > timeout:
+                    bg_task.kill()
+                    raise TimeoutError(
+                        f"SimpleX daemon did not bind to port {port_number} within {timeout}s"
+                    )
+                time.sleep(0.5)
+
         except KeyboardInterrupt:
             logging.info("Exiting")
             bg_task.kill()

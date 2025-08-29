@@ -46,6 +46,7 @@ class SimpleXBot:
         self._help_command_text = {}
         self._welcome_message = None
         self._auto_read_messages = True  # Default to auto-read messages
+        self._message_handlers: list[Callable] = []
 
         if profile:
             self.profile_manager.add_profile(profile, "default")
@@ -233,6 +234,13 @@ class SimpleXBot:
                 if msg_text.startswith(self._command_prefix):
                     print(f"Handling command: {msg_text}")
                     await self._handle_command(msg_text[len(self._command_prefix):], chat_info, chat_item)
+                else:
+                    # forward the plain message to every registered handler
+                    for handler in self._message_handlers:
+                        try:
+                            await handler(msg_text, chat_info, chat_item)
+                        except Exception as e:
+                            print("Error in on_message handler:", e)
                 
                 # Auto-read messages if enabled (after processing)
                 if self._auto_read_messages:
@@ -587,6 +595,15 @@ class SimpleXBot:
             return func
         
         return decorator
+
+    # existing decorators above …
+    def on_message(self):
+        """Decorator: register a coroutine to handle *all* non-command messages."""
+        def decorator(func):
+            self._message_handlers.append(func)
+            return func
+        return decorator
+
     
     def command(self, name: str = None, *, pattern: str = None, help: str = None):
         """
